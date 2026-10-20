@@ -1,0 +1,37 @@
+# ESP32 DFR1092 Display Test
+
+A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM-32 and DFRobot DFR1092 display. It initializes the documented ST7365P display driver, enables the backlight, and draws a title with colored shapes. It also reads GT911 touch points and reports their coordinates to the serial monitor. It does not initialize the SD card, Wi-Fi, Bluetooth, or other hardware.
+
+## Wiring
+
+| Display pin | ESP32 connection |
+| --- | --- |
+| VCC | 3V3 |
+| GND | GND |
+| CLK | GPIO18 |
+| SI | GPIO23 |
+| SO | GPIO19 |
+| SCR_CS | GPIO27 |
+| RST | GPIO26 |
+| DC | GPIO25 |
+| BL | GPIO32 |
+| SCL | GPIO22 |
+| SDA | GPIO21 |
+| INT | GPIO33 |
+| SD_CS | Not connected |
+| TP_R | GPIO13 |
+
+## Build and upload in VS Code
+
+1. Open this folder in VS Code and install the recommended PlatformIO IDE extension if prompted.
+2. Connect the ESP32 over USB and select the `esp32dev` PlatformIO environment.
+3. Run PlatformIO: Build, then PlatformIO: Upload. PlatformIO will download the ESP32 Arduino platform and DFRobot_GDL dependency on first build.
+4. Open PlatformIO: Serial Monitor at 115200 baud. Tap the screen to see touch-point coordinates; a release message is printed when you lift your finger.
+
+The project can also be built from a terminal with `pio run`, uploaded with `pio run -t upload`, and monitored with `pio device monitor -b 115200`.
+
+## Verified driver references
+
+- [DFRobot DFR1092 wiki and examples](https://wiki.dfrobot.com/dfr1092/)
+- [DFRobot DFR1092 basic display example](https://wiki.dfrobot.com/dfr1092/docs/23472/)
+- [Official DFRobot_GDL source](https://github.com/DFRobot/DFRobot_GDL)
