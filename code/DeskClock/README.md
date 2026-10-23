@@ -1,7 +1,7 @@
 # Desk Clock Firmware
 
 This is the separate PlatformIO project for the desk clock application. The
-touch test remains in `code/ESP32_TouchTest/ESP32_TouchTest`.
+touch test remains in `code/ESP32_TouchTest`.
 
 The starter initializes the DFR1092 display and GT911 touch controller using
 the same pins and rotation as the touch-test project. It intentionally draws
