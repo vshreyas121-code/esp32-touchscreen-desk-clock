@@ -5,8 +5,7 @@ touch test remains in `code/ESP32_TouchTest/ESP32_TouchTest`.
 
 The starter initializes the DFR1092 display and GT911 touch controller using
 the same pins and rotation as the touch-test project. It intentionally draws
-nothing and leaves the main loop empty so the clock UI and behavior can be
-implemented here.
+nothing and leaves the main loop ready for the clock UI and behavior.
 
 ## Build and upload
 

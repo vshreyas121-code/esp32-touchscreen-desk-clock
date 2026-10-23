@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "name": "Mac",
+            "includePath": [
+                "${workspaceFolder}/**",
+                "${workspaceFolder}/code/ESP32_TouchTest/ESP32_TouchTest/.pio/libdeps/esp32dev/**",
+                "${workspaceFolder}/code/DeskClock/.pio/libdeps/esp32dev/**",
+                "${env:HOME}/.platformio/packages/framework-arduinoespressif32/cores/esp32",
+                "${env:HOME}/.platformio/packages/framework-arduinoespressif32/variants/esp32",
+                "${env:HOME}/.platformio/packages/framework-arduinoespressif32/libraries/**",
+                "${env:HOME}/.platformio/packages/framework-arduinoespressif32-esp32-libs/**"
+            ],
+            "defines": [
+                "ARDUINO=10819",
+                "ESP32"
+            ],
+            "compilerPath": "${env:HOME}/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp32-elf-g++",
+            "cStandard": "gnu17",
+            "cppStandard": "gnu++14"
+        }
+    ],
+    "version": 4
+}

@@ -1,6 +1,6 @@
 # ESP32 DFR1092 Display Test
 
-A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM-32 and DFRobot DFR1092 display. It initializes the documented ST7365P display driver, enables the backlight, and draws a title with colored shapes. It also reads GT911 touch points and reports their coordinates to the serial monitor. It does not initialize the SD card, Wi-Fi, Bluetooth, or other hardware.
+A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM-32 and DFRobot DFR1092 display. It initializes the documented ST7365P display driver and GT911 touch controller, then demonstrates a simple two-screen button interface. Tap **Next** on Home to switch to Screen 2, then tap **Back** to return. The button rectangles and coordinate checks illustrate touch hit-testing. It does not initialize the SD card, Wi-Fi, Bluetooth, or other hardware.
 
 ## Wiring
 
@@ -26,7 +26,7 @@ A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM
 1. Open this folder in VS Code and install the recommended PlatformIO IDE extension if prompted.
 2. Connect the ESP32 over USB and select the `esp32dev` PlatformIO environment.
 3. Run PlatformIO: Build, then PlatformIO: Upload. PlatformIO will download the ESP32 Arduino platform and DFRobot_GDL dependency on first build.
-4. Open PlatformIO: Serial Monitor at 115200 baud. Tap the screen to see touch-point coordinates; a release message is printed when you lift your finger.
+4. Open PlatformIO: Serial Monitor at 115200 baud. The monitor prints a message when either demo button is clicked.
 
 The project can also be built from a terminal with `pio run`, uploaded with `pio run -t upload`, and monitored with `pio device monitor -b 115200`.
 

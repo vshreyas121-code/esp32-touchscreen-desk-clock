@@ -1,4 +1,6 @@
 #include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
 #include <DFRobot_GDL.h>
 #include <DFRobot_Touch.h>
 
@@ -21,8 +23,12 @@ void setup()
   Serial.println("Control pins: RST=26, DC=25, BL=32");
   Serial.println("Touch pins: SDA=21, SCL=22, RST=13, INT=33");
 
+  SPI.begin(18, 19, 23, 27);
+  Wire.begin(21, 22);
+
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
+  pinMode(TOUCH_INT, INPUT_PULLUP);
 
   screen.begin();
   screen.setRotation(3);

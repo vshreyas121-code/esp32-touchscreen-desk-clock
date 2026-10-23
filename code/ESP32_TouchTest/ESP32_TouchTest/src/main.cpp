@@ -16,28 +16,79 @@ static constexpr uint8_t TOUCH_INT = 33;
 DFRobot_ST7365P_320x480_HW_SPI screen(TFT_DC, TFT_CS, TFT_RST, TFT_BL);
 DFRobot_Touch_GT911_IPS touch(0x5D, TOUCH_RST, TOUCH_INT);
 
-void drawStartupScreen()
+struct Button
+{
+  int16_t x;
+  int16_t y;
+  int16_t width;
+  int16_t height;
+};
+
+enum class DemoScreen
+{
+  Home,
+  Second
+};
+
+static constexpr Button NEXT_BUTTON = {170, 210, 140, 64};
+static constexpr Button BACK_BUTTON = {170, 210, 140, 64};
+
+DemoScreen currentScreen = DemoScreen::Home;
+
+bool contains(const Button &button, int16_t x, int16_t y)
+{
+  return x >= button.x && x < button.x + button.width &&
+         y >= button.y && y < button.y + button.height;
+}
+
+void drawButton(const Button &button, const char *label)
+{
+  screen.fillRoundRect(button.x, button.y, button.width, button.height, 10, COLOR_RGB565_BLUE);
+  screen.setTextColor(COLOR_RGB565_WHITE);
+  screen.setTextSize(2);
+  screen.setCursor(button.x + 38, button.y + 24);
+  screen.print(label);
+}
+
+void drawCurrentScreen()
 {
   screen.fillScreen(COLOR_RGB565_BLACK);
-  screen.fillRect(0, 0, 480, 66, COLOR_RGB565_NAVY);
-
   screen.setTextWrap(false);
-  screen.setTextSize(2);
   screen.setTextColor(COLOR_RGB565_WHITE);
-  screen.setCursor(92, 24);
-  screen.print("ESP32 touchscreen test");
+  screen.setTextSize(3);
 
-  screen.setTextSize(1);
-  screen.setTextColor(COLOR_RGB565_LGRAY);
-  screen.setCursor(20, 88);
-  screen.print("DFR1092 display check - ST7365P over SPI");
+  if (currentScreen == DemoScreen::Home)
+  {
+    screen.setCursor(170, 100);
+    screen.print("Home");
+    drawButton(NEXT_BUTTON, "Next");
+    return;
+  }
 
-  screen.fillRect(36, 130, 110, 70, COLOR_RGB565_RED);
-  screen.fillRect(185, 130, 110, 70, COLOR_RGB565_GREEN);
-  screen.fillRect(334, 130, 110, 70, COLOR_RGB565_BLUE);
-  screen.fillCircle(100, 260, 32, COLOR_RGB565_YELLOW);
-  screen.fillTriangle(240, 225, 205, 290, 275, 290, COLOR_RGB565_CYAN);
-  screen.drawRoundRect(330, 228, 90, 64, 12, COLOR_RGB565_MAGENTA);
+  screen.setCursor(140, 100);
+  screen.print("Screen 2");
+  drawButton(BACK_BUTTON, "Back");
+}
+
+bool readFirstTouchPoint(int16_t &x, int16_t &y)
+{
+  const String points = touch.scan();
+  if (points.startsWith("255,"))
+  {
+    return false;
+  }
+
+  const int comma = points.indexOf(',');
+  if (comma < 0)
+  {
+    Serial.print("Unexpected touch data: ");
+    Serial.println(points);
+    return false;
+  }
+
+  x = points.substring(0, comma).toInt();
+  y = points.substring(comma + 1).toInt();
+  return true;
 }
 
 void setup()
@@ -50,38 +101,46 @@ void setup()
   Serial.println("Control pins: RST=26, DC=25, BL=32");
   Serial.println("Touch pins: SDA=21, SCL=22, RST=13, INT=33");
 
+  SPI.begin(TFT_SCK, TFT_MISO, TFT_MOSI, TFT_CS);
+  Wire.begin(21, 22);
+
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH);
+  pinMode(TOUCH_INT, INPUT_PULLUP);
   Serial.println("Backlight enabled");
 
   screen.begin();
   screen.setRotation(3);
   touch.setRotation(3);
   touch.begin();
-  drawStartupScreen();
+  drawCurrentScreen();
 
   Serial.printf("Display initialized: %d x %d (landscape)\n", screen.width(), screen.height());
-  Serial.println("Touch initialized; tap the screen to print touch points.");
+  Serial.println("Touch initialized; tap Next or Back to switch screens.");
   Serial.println("If the screen stays blank, check power, pin connections, and the display module identity.");
 }
 
 void loop()
 {
   static bool wasTouched = false;
-  static uint32_t lastReport = 0;
+  int16_t touchX = 0;
+  int16_t touchY = 0;
+  const bool isTouched = readFirstTouchPoint(touchX, touchY);
 
-  const String points = touch.scan();
-  const bool isTouched = !points.startsWith("255,");
-
-  if (isTouched && millis() - lastReport >= 100)
+  if (isTouched && !wasTouched)
   {
-    Serial.print("Touch point(s): ");
-    Serial.println(points);
-    lastReport = millis();
-  }
-  else if (!isTouched && wasTouched)
-  {
-    Serial.println("Touch released");
+    if (currentScreen == DemoScreen::Home && contains(NEXT_BUTTON, touchX, touchY))
+    {
+      currentScreen = DemoScreen::Second;
+      drawCurrentScreen();
+      Serial.println("Button clicked: Next");
+    }
+    else if (currentScreen == DemoScreen::Second && contains(BACK_BUTTON, touchX, touchY))
+    {
+      currentScreen = DemoScreen::Home;
+      drawCurrentScreen();
+      Serial.println("Button clicked: Back");
+    }
   }
 
   wasTouched = isTouched;
