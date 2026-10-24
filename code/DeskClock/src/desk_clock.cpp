@@ -48,8 +48,8 @@ static constexpr Button START_BUTTON = {128, 200, 224, 48};
 static constexpr Button PAUSE_BUTTON = {128, 200, 224, 48};
 
 // Timer_Complete Screen Buttons
-static constexpr Button RESTART_BUTTON = {80, 64, 320, 48};
-static constexpr Button HOME_BUTTON = {80, 128, 320, 48};
+static constexpr Button RESTART_BUTTON = {220, 100, 100, 48};
+static constexpr Button HOME_BUTTON = {80, 100, 100, 48};
 
 //GeneralClock Buttons
 static constexpr Button BACK_BUTTON = {16, 8, 80, 48};
@@ -110,32 +110,46 @@ void drawCurrentScreen()
 
   if (currentScreen == DemoScreen::Home)
   {
-    screen.setCursor(170, 100);
-    screen.print("Home");
+    screen.setCursor(16, 16);
+    screen.print("Date");
+    drawButton(TIMER_BUTTON, "Timer");
+    drawButton(CLOCK_BUTTON, "Clock");
     return;
   }
   else if (currentScreen == DemoScreen::Timer_Setup)
   {
-    screen.setCursor(140, 100);
-    screen.print("Timer Setup");
+    screen.setCursor(320, 16);
+    screen.print("Timer");
+    drawButton(BACK_BUTTON, "Back");
+    drawButton(FOCUS_BUTTON, "Focus");
+    drawButton(SHORT_BREAK_BUTTON, "Short Break");
+    drawButton(LONG_BREAK_BUTTON, "Long Break");
+    drawButton(MINUS_BUTTON, "-");
+    drawButton(PLUS_BUTTON, "+");
+    drawButton(START_BUTTON, "Start");
     return;
   }
   else if (currentScreen == DemoScreen::Running_Timer)
   {
-    screen.setCursor(140, 100);
-    screen.print("Running Timer");
+    drawButton(HOME_BUTTON, "Home");
+    drawButton(PAUSE_BUTTON, "Pause");
     return;
   }
   else if (currentScreen == DemoScreen::Timer_Complete)
   {
     screen.setCursor(140, 100);
     screen.print("Timer Complete");
+    screen.setCursor(140, 150);
+    screen.print("Take a break!");
+    drawButton(RESTART_BUTTON, "Restart");
+    drawButton(HOME_BUTTON, "Not Yet. Go Home");
     return;
   }
   else if (currentScreen == DemoScreen::Clock)
   {
     screen.setCursor(140, 100);
     screen.print("Clock");
+    drawButton(BACK_BUTTON, "Back");
     return;
   }
 }
@@ -160,11 +174,114 @@ void setup()
   screen.setRotation(3);
   touch.setRotation(3);
   touch.begin();
+  drawCurrentScreen();
 
-  Serial.println("Display and touch initialized; no UI is drawn yet.");
+  Serial.println("Display and touch initialized; UI is drawn.");
 }
 
 void loop()
 {
+  static bool wasTouched = false;
+  int16_t touchX = 0;
+  int16_t touchY = 0;
+  const bool isTouched = readFirstTouchPoint(touchX, touchY);
+
+  if (isTouched && !wasTouched)
+  {
+    Serial.print("Touch detected at: ");
+    Serial.print(touchX);
+    Serial.print(", ");
+    Serial.println(touchY);
+
+    if (currentScreen == DemoScreen::Home)
+    {
+      if (contains(TIMER_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Timer_Setup;
+        drawCurrentScreen();
+      }
+      else if (contains(CLOCK_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Clock;
+        drawCurrentScreen();
+      }
+    }
+    else if (currentScreen == DemoScreen::Timer_Setup)
+    {
+      if (contains(BACK_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Home;
+        drawCurrentScreen();
+      }
+      else if (contains(FOCUS_BUTTON, touchX, touchY))
+      {
+        Serial.println("Focus button pressed");
+      }
+      else if (contains(SHORT_BREAK_BUTTON, touchX, touchY))
+      {
+        Serial.println("Short Break button pressed");
+      }
+      else if (contains(LONG_BREAK_BUTTON, touchX, touchY))
+      {
+        Serial.println("Long Break button pressed");
+      }
+      else if (contains(MINUS_BUTTON, touchX, touchY))
+      {
+        Serial.println("Minus button pressed");
+      }
+      else if (contains(PLUS_BUTTON, touchX, touchY))
+      {
+        Serial.println("Plus button pressed");
+      }
+      else if (contains(START_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Running_Timer;
+        drawCurrentScreen();
+        Serial.println("Start button pressed; timer started");
+      }
+    }
+    else if (currentScreen == DemoScreen::Running_Timer)
+    {
+      if (contains(HOME_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Home;
+        drawCurrentScreen();
+      }
+      else if (contains(PAUSE_BUTTON, touchX, touchY))
+      {
+        Serial.println("Pause button pressed; timer paused");
+      }
+    }
+    else if (currentScreen == DemoScreen::Timer_Complete)
+    {
+      if (contains(RESTART_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Running_Timer;
+        drawCurrentScreen();
+        Serial.println("Restart button pressed; timer restarted");
+      }
+      else if (contains(HOME_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Home;
+        drawCurrentScreen();
+        Serial.println("Not Yet. Go Home button pressed; returning to home screen");
+      }
+    }
+    else if (currentScreen == DemoScreen::Clock)
+    {
+      if (contains(BACK_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Home;
+        drawCurrentScreen();
+      }
+      else if (contains(TIMER_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Timer_Setup;
+        drawCurrentScreen();
+      }
+    }
+  }
+
+  wasTouched = isTouched;
   delay(20);
 }
