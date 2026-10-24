@@ -78,16 +78,18 @@ bool readFirstTouchPoint(int16_t &x, int16_t &y)
     return false;
   }
 
-  const int comma = points.indexOf(',');
-  if (comma < 0)
+  const int idComma = points.indexOf(',');
+  const int xComma = points.indexOf(',', idComma + 1);
+  const int yComma = points.indexOf(',', xComma + 1);
+  if (idComma < 0 || xComma < 0 || yComma < 0)
   {
     Serial.print("Unexpected touch data: ");
     Serial.println(points);
     return false;
   }
 
-  x = points.substring(0, comma).toInt();
-  y = points.substring(comma + 1).toInt();
+  x = points.substring(idComma + 1, xComma).toInt();
+  y = points.substring(xComma + 1, yComma).toInt();
   return true;
 }
 
@@ -129,6 +131,8 @@ void loop()
 
   if (isTouched && !wasTouched)
   {
+    Serial.printf("Touch coordinates: x=%d y=%d\n", touchX, touchY);
+
     if (currentScreen == DemoScreen::Home && contains(NEXT_BUTTON, touchX, touchY))
     {
       currentScreen = DemoScreen::Second;
