@@ -3,6 +3,9 @@
 #include <Wire.h>
 #include <DFRobot_GDL.h>
 #include <DFRobot_Touch.h>
+#include <WiFi.h>
+#include <time.h>
+#include "../wifi_credentials.h"
 
 static constexpr uint8_t TFT_CS = 27;
 static constexpr uint8_t TFT_RST = 26;
@@ -10,9 +13,14 @@ static constexpr uint8_t TFT_DC = 25;
 static constexpr uint8_t TFT_BL = 32;
 static constexpr uint8_t TOUCH_RST = 13;
 static constexpr uint8_t TOUCH_INT = 33;
+static constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 30000;
 
 DFRobot_ST7365P_320x480_HW_SPI screen(TFT_DC, TFT_CS, TFT_RST, TFT_BL);
 DFRobot_Touch_GT911_IPS touch(0x5D, TOUCH_RST, TOUCH_INT);
+
+const char *ntpServer = "pool.ntp.org";
+const long gmtOffset_sec = -6 * 3600; // Eastern Standard Time (EST)
+const int daylightOffset_sec = 3600; // Daylight Saving Time offset
 
 struct Button
 {
@@ -29,6 +37,9 @@ enum class DemoScreen
   Running_Timer,
   Timer_Complete,
   Clock,
+  WiFi_Connecting,
+  WiFi_Connected,
+  WiFi_Failed,
   //Eventually Sleep after 30 seconds animated screen
 };
 
@@ -45,7 +56,8 @@ static constexpr Button PLUS_BUTTON = {360, 128, 56, 56};
 static constexpr Button START_BUTTON = {128, 200, 224, 48};
 
 // Running_Timer Screen Buttons
-static constexpr Button PAUSE_BUTTON = {128, 200, 224, 48};
+static constexpr Button PAUSE_BUTTON = {128, 200, 100, 48};
+static constexpr Button CANCEL_BUTTON = {256, 200, 100, 48};
 
 // Timer_Complete Screen Buttons
 static constexpr Button RESTART_BUTTON = {220, 100, 100, 48};
@@ -54,7 +66,13 @@ static constexpr Button HOME_BUTTON = {80, 100, 100, 48};
 //GeneralClock Buttons
 static constexpr Button BACK_BUTTON = {16, 8, 80, 48};
 
-DemoScreen currentScreen = DemoScreen::Home;
+//WiFi_Connected Buttons
+static constexpr Button CONTINUE_BUTTON = {128, 200, 224, 48};
+static constexpr Button RETRY_BUTTON = {128, 200, 224, 48};
+
+DemoScreen currentScreen = DemoScreen::WiFi_Connecting;
+unsigned long wifiConnectionStartedAt = 0;
+bool timeSyncConfigured = false;
 
 bool contains(const Button &button, int16_t x, int16_t y)
 {
@@ -69,13 +87,108 @@ uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue)
          (blue >> 3);
 }
 
+void drawCurrentScreen();
+
+void printCurrentTime()
+{
+  struct tm timeinfo;
+  if (!getLocalTime(&timeinfo))
+  {
+    Serial.println("Failed to obtain time");
+    return;
+  }
+
+  char timeString[9]; // HH:MM:SS
+  strftime(timeString, sizeof(timeString), "%H:%M", &timeinfo);
+  screen.setTextSize(5);
+  int16_t textX, textY;
+  uint16_t textWidth, textHeight;
+  screen.getTextBounds(timeString, 0, 0, &textX, &textY, &textWidth, &textHeight);
+  screen.setCursor(
+      (screen.width() - textWidth) / 2 - textX,
+      (screen.height() - textHeight) / 2 - textY);
+  screen.print(timeString);
+}
+
+void printCurrentDate()
+{
+  struct tm timeinfo;
+  if (!getLocalTime(&timeinfo))
+  {
+    Serial.println("Failed to obtain time");
+    return;
+  }
+
+  char dateString[11]; // MM-DD-YY
+  strftime(dateString, sizeof(dateString), "%m/%d/%y", &timeinfo);
+  screen.setTextSize(2);
+  int16_t textX, textY;
+  uint16_t textWidth, textHeight;
+  screen.getTextBounds(dateString, 0, 0, &textX, &textY, &textWidth, &textHeight);
+  screen.setCursor(16,16);
+  screen.print(dateString);
+}
+
 void drawButton(const Button &button, const char *label)
 {
   screen.fillRoundRect(button.x, button.y, button.width, button.height, 10, rgb565(28, 36, 44));
   screen.setTextColor(rgb565(241, 245, 244));
   screen.setTextSize(2);
-  screen.setCursor(button.x + 38, button.y + 24);
+  int16_t textX, textY;
+  uint16_t textWidth, textHeight;
+  screen.getTextBounds(label, 0, 0, &textX, &textY, &textWidth, &textHeight);
+  screen.setCursor((button.width/2) + button.x - (textWidth / 2), (button.height/2) + button.y - (textHeight / 2));
   screen.print(label);
+}
+
+void startWiFiConnection()
+{
+  currentScreen = DemoScreen::WiFi_Connecting;
+  wifiConnectionStartedAt = millis();
+  drawCurrentScreen();
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.println("Starting WiFi connection.");
+}
+
+void updateWiFiConnection()
+{
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    if (!timeSyncConfigured)
+    {
+      configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+      timeSyncConfigured = true;
+    }
+
+    if (currentScreen == DemoScreen::WiFi_Connecting ||
+        currentScreen == DemoScreen::WiFi_Failed)
+    {
+      currentScreen = DemoScreen::WiFi_Connected;
+      drawCurrentScreen();
+      Serial.print("WiFi connected. IP address: ");
+      Serial.println(WiFi.localIP());
+    }
+    return;
+  }
+
+  if (currentScreen == DemoScreen::WiFi_Connected)
+  {
+    currentScreen = DemoScreen::WiFi_Connecting;
+    wifiConnectionStartedAt = millis();
+    drawCurrentScreen();
+    Serial.println("WiFi disconnected; waiting for reconnection.");
+  }
+
+  if (currentScreen == DemoScreen::WiFi_Connecting &&
+      millis() - wifiConnectionStartedAt >= WIFI_CONNECT_TIMEOUT_MS)
+  {
+    currentScreen = DemoScreen::WiFi_Failed;
+    drawCurrentScreen();
+    Serial.print("WiFi connection timed out. WiFi status: ");
+    Serial.println(static_cast<int>(WiFi.status()));
+  }
 }
 
 bool readFirstTouchPoint(int16_t &x, int16_t &y)
@@ -110,10 +223,10 @@ void drawCurrentScreen()
 
   if (currentScreen == DemoScreen::Home)
   {
-    screen.setCursor(16, 16);
-    screen.print("Date");
     drawButton(TIMER_BUTTON, "Timer");
     drawButton(CLOCK_BUTTON, "Clock");
+    printCurrentTime();
+    printCurrentDate();
     return;
   }
   else if (currentScreen == DemoScreen::Timer_Setup)
@@ -122,8 +235,8 @@ void drawCurrentScreen()
     screen.print("Timer");
     drawButton(BACK_BUTTON, "Back");
     drawButton(FOCUS_BUTTON, "Focus");
-    drawButton(SHORT_BREAK_BUTTON, "Short Break");
-    drawButton(LONG_BREAK_BUTTON, "Long Break");
+    drawButton(SHORT_BREAK_BUTTON, "Short");
+    drawButton(LONG_BREAK_BUTTON, "Long");
     drawButton(MINUS_BUTTON, "-");
     drawButton(PLUS_BUTTON, "+");
     drawButton(START_BUTTON, "Start");
@@ -131,15 +244,19 @@ void drawCurrentScreen()
   }
   else if (currentScreen == DemoScreen::Running_Timer)
   {
-    drawButton(HOME_BUTTON, "Home");
+    drawButton(CANCEL_BUTTON, "Cancel");
     drawButton(PAUSE_BUTTON, "Pause");
     return;
   }
   else if (currentScreen == DemoScreen::Timer_Complete)
   {
-    screen.setCursor(140, 100);
+    int16_t textX, textY;
+    uint16_t textWidth, textHeight;
+    screen.getTextBounds("Timer Complete", 0, 0, &textX, &textY, &textWidth, &textHeight);
+    screen.setCursor((screen.width() - textWidth) / 2 - textX, (screen.height() - textHeight) / 2 - textY);
     screen.print("Timer Complete");
-    screen.setCursor(140, 150);
+    screen.getTextBounds("Take a break!", 0, 0, &textX, &textY, &textWidth, &textHeight);
+    screen.setCursor((screen.width() - textWidth) / 2 - textX, (screen.height() - textHeight) / 2 - textY + 50);
     screen.print("Take a break!");
     drawButton(RESTART_BUTTON, "Restart");
     drawButton(HOME_BUTTON, "Not Yet. Go Home");
@@ -147,9 +264,38 @@ void drawCurrentScreen()
   }
   else if (currentScreen == DemoScreen::Clock)
   {
-    screen.setCursor(140, 100);
-    screen.print("Clock");
     drawButton(BACK_BUTTON, "Back");
+    printCurrentTime();
+    return;
+  }
+  else if (currentScreen == DemoScreen::WiFi_Connecting)
+  {
+    int16_t textX, textY;
+    uint16_t textWidth, textHeight;
+    screen.getTextBounds("Connecting to WiFi...", 0, 0, &textX, &textY, &textWidth, &textHeight);
+    screen.setCursor((screen.width() - textWidth) / 2 - textX, (screen.height() - textHeight) / 2 - textY);
+    screen.print("Connecting to WiFi...");
+    return;
+  }
+  else if (currentScreen == DemoScreen::WiFi_Connected)
+  {
+    int16_t textX, textY;
+    uint16_t textWidth, textHeight;
+    screen.getTextBounds("WiFi Connected", 0, 0, &textX, &textY, &textWidth, &textHeight);
+    screen.setCursor((screen.width() - textWidth) / 2 - textX, (screen.height() - textHeight) / 2 - textY);
+    screen.print("WiFi Connected");
+    drawButton(CONTINUE_BUTTON, "Continue");
+    return;
+  }
+  else if (currentScreen == DemoScreen::WiFi_Failed)
+  {
+    const char *message = "WiFi connection failed";
+    int16_t textX, textY;
+    uint16_t textWidth, textHeight;
+    screen.getTextBounds(message, 0, 0, &textX, &textY, &textWidth, &textHeight);
+    screen.setCursor((screen.width() - textWidth) / 2 - textX, (screen.height() - textHeight) / 2 - textY);
+    screen.print(message);
+    drawButton(RETRY_BUTTON, "Retry");
     return;
   }
 }
@@ -177,10 +323,14 @@ void setup()
   drawCurrentScreen();
 
   Serial.println("Display and touch initialized; UI is drawn.");
+
+  startWiFiConnection();
 }
 
 void loop()
 {
+  updateWiFiConnection();
+
   static bool wasTouched = false;
   int16_t touchX = 0;
   int16_t touchY = 0;
@@ -242,9 +392,9 @@ void loop()
     }
     else if (currentScreen == DemoScreen::Running_Timer)
     {
-      if (contains(HOME_BUTTON, touchX, touchY))
+      if (contains(CANCEL_BUTTON, touchX, touchY))
       {
-        currentScreen = DemoScreen::Home;
+        currentScreen = DemoScreen::Timer_Setup;
         drawCurrentScreen();
       }
       else if (contains(PAUSE_BUTTON, touchX, touchY))
@@ -278,6 +428,21 @@ void loop()
       {
         currentScreen = DemoScreen::Timer_Setup;
         drawCurrentScreen();
+      }
+    }
+    else if (currentScreen == DemoScreen::WiFi_Connected)
+    {
+      if (contains(CONTINUE_BUTTON, touchX, touchY))
+      {
+        currentScreen = DemoScreen::Home;
+        drawCurrentScreen();
+      }
+    }
+    else if (currentScreen == DemoScreen::WiFi_Failed)
+    {
+      if (contains(RETRY_BUTTON, touchX, touchY))
+      {
+        startWiFiConnection();
       }
     }
   }
