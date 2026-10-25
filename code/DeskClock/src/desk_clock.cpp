@@ -5,13 +5,14 @@
 #include <DFRobot_Touch.h>
 #include <WiFi.h>
 #include <time.h>
+#include <string.h>
 #include "../wifi_credentials.h"
 
 static constexpr uint8_t TFT_CS = 27;
 static constexpr uint8_t TFT_RST = 26;
 static constexpr uint8_t TFT_DC = 25;
 static constexpr uint8_t TFT_BL = 32;
-static constexpr uint8_t TOUCH_RST = 13;
+static constexpr uint8_t TOUCH_RST = 19;
 static constexpr uint8_t TOUCH_INT = 33;
 static constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 30000;
 
@@ -19,8 +20,15 @@ DFRobot_ST7365P_320x480_HW_SPI screen(TFT_DC, TFT_CS, TFT_RST, TFT_BL);
 DFRobot_Touch_GT911_IPS touch(0x5D, TOUCH_RST, TOUCH_INT);
 
 const char *ntpServer = "pool.ntp.org";
-const long gmtOffset_sec = -6 * 3600; // Eastern Standard Time (EST)
+const long gmtOffset_sec = -6 * 3600; // Central Standard Time (CST)
 const int daylightOffset_sec = 3600; // Daylight Saving Time offset
+
+static constexpr uint16_t MIN_TIMER_DURATION_MINUTES = 1;
+static constexpr uint16_t MAX_TIMER_DURATION_MINUTES = 99;
+uint16_t timerDurationMinutes = 25;
+uint32_t remainingSeconds = 0;
+unsigned long lastTickAt = 0;
+bool timerPaused = false;
 
 struct Button
 {
@@ -60,8 +68,8 @@ static constexpr Button PAUSE_BUTTON = {128, 200, 100, 48};
 static constexpr Button CANCEL_BUTTON = {256, 200, 100, 48};
 
 // Timer_Complete Screen Buttons
-static constexpr Button RESTART_BUTTON = {220, 100, 100, 48};
-static constexpr Button HOME_BUTTON = {80, 100, 100, 48};
+static constexpr Button RESTART_BUTTON = {32, 180, 200, 56};
+static constexpr Button HOME_BUTTON = {248, 180, 200, 56};
 
 //GeneralClock Buttons
 static constexpr Button BACK_BUTTON = {16, 8, 80, 48};
@@ -73,6 +81,9 @@ static constexpr Button RETRY_BUTTON = {128, 200, 224, 48};
 DemoScreen currentScreen = DemoScreen::WiFi_Connecting;
 unsigned long wifiConnectionStartedAt = 0;
 bool timeSyncConfigured = false;
+unsigned long lastClockCheckAt = 0;
+char lastDisplayedTime[9] = "";
+char lastDisplayedDate[11] = "";
 
 bool contains(const Button &button, int16_t x, int16_t y)
 {
@@ -89,17 +100,116 @@ uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue)
 
 void drawCurrentScreen();
 
-void printCurrentTime()
+void reportTimeUnavailable()
 {
-  struct tm timeinfo;
-  if (!getLocalTime(&timeinfo))
+  static bool hasReported = false;
+  static unsigned long lastReportedAt = 0;
+  const unsigned long now = millis();
+  if (!hasReported || now - lastReportedAt >= 30000)
   {
     Serial.println("Failed to obtain time");
+    hasReported = true;
+    lastReportedAt = now;
+  }
+}
+
+void drawTimerDuration()
+{
+  screen.fillRect(120, 120, 240, 72, rgb565(16, 20, 25));
+  char durationText[7];
+  snprintf(durationText, sizeof(durationText), "%u min",
+           static_cast<unsigned int>(timerDurationMinutes));
+  screen.setTextSize(4);
+  int16_t textX, textY;
+  uint16_t textWidth, textHeight;
+  screen.getTextBounds(durationText, 0, 0, &textX, &textY, &textWidth, &textHeight);
+  screen.setCursor((screen.width() - textWidth) / 2 - textX,
+                   128 + (MINUS_BUTTON.height - textHeight) / 2 - textY);
+  screen.print(durationText);
+}
+
+void drawTimerValue()
+{
+  char timeText[6];
+  snprintf(timeText, sizeof(timeText), "%02lu:%02lu",
+           static_cast<unsigned long>(remainingSeconds / 60),
+           static_cast<unsigned long>(remainingSeconds % 60));
+
+  screen.setTextSize(5);
+  int16_t textX, textY;
+  uint16_t textWidth, textHeight;
+  screen.getTextBounds(timeText, 0, 0, &textX, &textY, &textWidth, &textHeight);
+  const int16_t cursorX = (screen.width() - textWidth) / 2 - textX;
+  const int16_t cursorY = 120;
+  screen.fillRect(cursorX + textX - 2, cursorY + textY - 2,
+                  textWidth + 4, textHeight + 4, rgb565(16, 20, 25));
+  screen.setCursor(cursorX, cursorY);
+  screen.print(timeText);
+}
+
+void startTimer()
+{
+  remainingSeconds = timerDurationMinutes * 60;
+  lastTickAt = millis();
+  timerPaused = false;
+  currentScreen = DemoScreen::Running_Timer;
+  drawCurrentScreen();
+}
+
+void updateTimer()
+{
+  if (currentScreen != DemoScreen::Running_Timer || timerPaused)
+  {
     return;
   }
 
-  char timeString[9]; // HH:MM:SS
-  strftime(timeString, sizeof(timeString), "%H:%M", &timeinfo);
+  const unsigned long now = millis();
+  const unsigned long elapsedSeconds = (now - lastTickAt) / 1000;
+
+  if (elapsedSeconds == 0)
+  {
+    return;
+  }
+
+  lastTickAt += elapsedSeconds * 1000;
+
+  if (elapsedSeconds >= remainingSeconds)
+  {
+    remainingSeconds = 0;
+    currentScreen = DemoScreen::Timer_Complete;
+  }
+  else
+  {
+    remainingSeconds -= elapsedSeconds;
+  }
+
+  if (currentScreen == DemoScreen::Timer_Complete)
+  {
+    drawCurrentScreen();
+  }
+  else
+  {
+    drawTimerValue();
+  }
+}
+
+void printCurrentTime()
+{
+  struct tm timeinfo;
+  if (!getLocalTime(&timeinfo, 0))
+  {
+    reportTimeUnavailable();
+    return;
+  }
+
+  char timeString[9]; // HH:MM AM/PM
+  strftime(timeString, sizeof(timeString), "%I:%M %p", &timeinfo);
+  if (strcmp(lastDisplayedTime, timeString) == 0)
+  {
+    return;
+  }
+
+  screen.fillRect(0, 110, screen.width(), 100, rgb565(16, 20, 25));
   screen.setTextSize(5);
   int16_t textX, textY;
   uint16_t textWidth, textHeight;
@@ -108,25 +218,33 @@ void printCurrentTime()
       (screen.width() - textWidth) / 2 - textX,
       (screen.height() - textHeight) / 2 - textY);
   screen.print(timeString);
+  snprintf(lastDisplayedTime, sizeof(lastDisplayedTime), "%s", timeString);
 }
 
 void printCurrentDate()
 {
   struct tm timeinfo;
-  if (!getLocalTime(&timeinfo))
+  if (!getLocalTime(&timeinfo, 0))
   {
-    Serial.println("Failed to obtain time");
+    reportTimeUnavailable();
     return;
   }
 
   char dateString[11]; // MM-DD-YY
   strftime(dateString, sizeof(dateString), "%m/%d/%y", &timeinfo);
+  if (strcmp(lastDisplayedDate, dateString) == 0)
+  {
+    return;
+  }
+
+  screen.fillRect(0, 0, 150, 48, rgb565(16, 20, 25));
   screen.setTextSize(2);
   int16_t textX, textY;
   uint16_t textWidth, textHeight;
   screen.getTextBounds(dateString, 0, 0, &textX, &textY, &textWidth, &textHeight);
   screen.setCursor(16,16);
   screen.print(dateString);
+  snprintf(lastDisplayedDate, sizeof(lastDisplayedDate), "%s", dateString);
 }
 
 void drawButton(const Button &button, const char *label)
@@ -139,6 +257,38 @@ void drawButton(const Button &button, const char *label)
   screen.getTextBounds(label, 0, 0, &textX, &textY, &textWidth, &textHeight);
   screen.setCursor((button.width/2) + button.x - (textWidth / 2), (button.height/2) + button.y - (textHeight / 2));
   screen.print(label);
+}
+
+void drawCenteredText(const char *text, int16_t centerY, uint8_t textSize)
+{
+  screen.setTextSize(textSize);
+  int16_t textX, textY;
+  uint16_t textWidth, textHeight;
+  screen.getTextBounds(text, 0, 0, &textX, &textY, &textWidth, &textHeight);
+  screen.setCursor((screen.width() - textWidth) / 2 - textX,
+                   centerY - textHeight / 2 - textY);
+  screen.print(text);
+}
+
+void updateClockDisplay()
+{
+  if (currentScreen != DemoScreen::Home && currentScreen != DemoScreen::Clock)
+  {
+    return;
+  }
+
+  const unsigned long now = millis();
+  if (now - lastClockCheckAt < 1000)
+  {
+    return;
+  }
+
+  lastClockCheckAt = now;
+  printCurrentTime();
+  if (currentScreen == DemoScreen::Home)
+  {
+    printCurrentDate();
+  }
 }
 
 void startWiFiConnection()
@@ -216,6 +366,8 @@ bool readFirstTouchPoint(int16_t &x, int16_t &y)
 
 void drawCurrentScreen()
 {
+  lastDisplayedTime[0] = '\0';
+  lastDisplayedDate[0] = '\0';
   screen.fillScreen(rgb565(16, 20, 25));
   screen.setTextWrap(false);
   screen.setTextColor(rgb565(241, 245, 244));
@@ -239,27 +391,23 @@ void drawCurrentScreen()
     drawButton(LONG_BREAK_BUTTON, "Long");
     drawButton(MINUS_BUTTON, "-");
     drawButton(PLUS_BUTTON, "+");
+    drawTimerDuration();
     drawButton(START_BUTTON, "Start");
     return;
   }
   else if (currentScreen == DemoScreen::Running_Timer)
   {
     drawButton(CANCEL_BUTTON, "Cancel");
-    drawButton(PAUSE_BUTTON, "Pause");
+    drawButton(PAUSE_BUTTON, timerPaused ? "Resume" : "Pause");
+    drawTimerValue();
     return;
   }
   else if (currentScreen == DemoScreen::Timer_Complete)
   {
-    int16_t textX, textY;
-    uint16_t textWidth, textHeight;
-    screen.getTextBounds("Timer Complete", 0, 0, &textX, &textY, &textWidth, &textHeight);
-    screen.setCursor((screen.width() - textWidth) / 2 - textX, (screen.height() - textHeight) / 2 - textY);
-    screen.print("Timer Complete");
-    screen.getTextBounds("Take a break!", 0, 0, &textX, &textY, &textWidth, &textHeight);
-    screen.setCursor((screen.width() - textWidth) / 2 - textX, (screen.height() - textHeight) / 2 - textY + 50);
-    screen.print("Take a break!");
+    drawCenteredText("Timer Complete", 86, 3);
+    drawCenteredText("Take a break!", 126, 3);
     drawButton(RESTART_BUTTON, "Restart");
-    drawButton(HOME_BUTTON, "Not Yet. Go Home");
+    drawButton(HOME_BUTTON, "Go Home");
     return;
   }
   else if (currentScreen == DemoScreen::Clock)
@@ -305,11 +453,11 @@ void setup()
   Serial.begin(115200);
   delay(250);
   Serial.println("Desk clock firmware starting");
-  Serial.println("SPI pins: SCK=18, MISO=19, MOSI=23, CS=27");
+  Serial.println("SPI pins: SCK=18, MISO=13, MOSI=23, CS=27");
   Serial.println("Control pins: RST=26, DC=25, BL=32");
-  Serial.println("Touch pins: SDA=21, SCL=22, RST=13, INT=33");
+  Serial.println("Touch pins: SDA=21, SCL=22, RST=19, INT=33");
 
-  SPI.begin(18, 19, 23, 27);
+  SPI.begin(18, 13, 23, 27);
   Wire.begin(21, 22);
 
   pinMode(TFT_BL, OUTPUT);
@@ -320,9 +468,8 @@ void setup()
   screen.setRotation(3);
   touch.setRotation(3);
   touch.begin();
-  drawCurrentScreen();
 
-  Serial.println("Display and touch initialized; UI is drawn.");
+  Serial.println("Display and touch initialized.");
 
   startWiFiConnection();
 }
@@ -330,6 +477,8 @@ void setup()
 void loop()
 {
   updateWiFiConnection();
+  updateTimer();
+  updateClockDisplay();
 
   static bool wasTouched = false;
   int16_t touchX = 0;
@@ -365,28 +514,43 @@ void loop()
       }
       else if (contains(FOCUS_BUTTON, touchX, touchY))
       {
+        timerDurationMinutes = 25;
+        drawTimerDuration();
         Serial.println("Focus button pressed");
       }
       else if (contains(SHORT_BREAK_BUTTON, touchX, touchY))
       {
+        timerDurationMinutes = 5;
+        drawTimerDuration();
         Serial.println("Short Break button pressed");
       }
       else if (contains(LONG_BREAK_BUTTON, touchX, touchY))
       {
+        timerDurationMinutes = 15;
+        drawTimerDuration();
         Serial.println("Long Break button pressed");
       }
       else if (contains(MINUS_BUTTON, touchX, touchY))
       {
+        if (timerDurationMinutes > MIN_TIMER_DURATION_MINUTES)
+        {
+          --timerDurationMinutes;
+          drawTimerDuration();
+        }
         Serial.println("Minus button pressed");
       }
       else if (contains(PLUS_BUTTON, touchX, touchY))
       {
+        if (timerDurationMinutes < MAX_TIMER_DURATION_MINUTES)
+        {
+          ++timerDurationMinutes;
+          drawTimerDuration();
+        }
         Serial.println("Plus button pressed");
       }
       else if (contains(START_BUTTON, touchX, touchY))
       {
-        currentScreen = DemoScreen::Running_Timer;
-        drawCurrentScreen();
+        startTimer();
         Serial.println("Start button pressed; timer started");
       }
     }
@@ -399,15 +563,17 @@ void loop()
       }
       else if (contains(PAUSE_BUTTON, touchX, touchY))
       {
-        Serial.println("Pause button pressed; timer paused");
+        timerPaused = !timerPaused;
+        lastTickAt = millis();
+        drawButton(PAUSE_BUTTON, timerPaused ? "Resume" : "Pause");
+        Serial.println(timerPaused ? "Timer paused" : "Timer resumed");
       }
     }
     else if (currentScreen == DemoScreen::Timer_Complete)
     {
       if (contains(RESTART_BUTTON, touchX, touchY))
       {
-        currentScreen = DemoScreen::Running_Timer;
-        drawCurrentScreen();
+        startTimer();
         Serial.println("Restart button pressed; timer restarted");
       }
       else if (contains(HOME_BUTTON, touchX, touchY))
