@@ -12,6 +12,9 @@ static constexpr uint8_t TFT_CS = 27;
 static constexpr uint8_t TFT_RST = 26;
 static constexpr uint8_t TFT_DC = 25;
 static constexpr uint8_t TFT_BL = 32;
+static constexpr uint8_t ACTIVE_BACKLIGHT_BRIGHTNESS = 255;
+static constexpr uint8_t PEEK_BACKLIGHT_BRIGHTNESS = 64;
+static constexpr uint8_t AMBIENT_BACKLIGHT_BRIGHTNESS = 8;
 static constexpr uint8_t TOUCH_RST = 19;
 static constexpr uint8_t TOUCH_INT = 33;
 static constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 30000;
@@ -29,6 +32,13 @@ uint16_t timerDurationMinutes = 25;
 uint32_t remainingSeconds = 0;
 unsigned long lastTickAt = 0;
 bool timerPaused = false;
+
+uint8_t backlightBrightness = ACTIVE_BACKLIGHT_BRIGHTNESS;
+
+static constexpr unsigned long IDLE_TIMEOUT_MS = 30000;
+static constexpr unsigned long PEEK_TIMEOUT_MS = 5000;
+
+unsigned long lastInteractionAt = 0;
 
 struct Button
 {
@@ -48,8 +58,19 @@ enum class DemoScreen
   WiFi_Connecting,
   WiFi_Connected,
   WiFi_Failed,
-  //Eventually Sleep after 30 seconds animated screen
+  Ambient,
+  Peek,
 };
+
+enum class DeviceMode
+{
+  Ambient,
+  Active,
+  Peek,
+};
+
+DemoScreen screenBeforeIdle = DemoScreen::Home;
+DeviceMode currentDeviceMode = DeviceMode::Active;
 
 // Home Screen Buttons
 static constexpr Button TIMER_BUTTON = {16, 264, 144, 48};
@@ -84,6 +105,7 @@ bool timeSyncConfigured = false;
 unsigned long lastClockCheckAt = 0;
 char lastDisplayedTime[9] = "";
 char lastDisplayedDate[11] = "";
+int16_t lastDisplayedTimeCenterY = -1;
 
 bool contains(const Button &button, int16_t x, int16_t y)
 {
@@ -99,6 +121,71 @@ uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue)
 }
 
 void drawCurrentScreen();
+void drawModeStatus();
+
+void setDeviceMode(DeviceMode mode)
+{
+  if (mode == currentDeviceMode)
+  {
+    return;
+  }
+
+  if (mode == DeviceMode::Ambient)
+  {
+    if (currentDeviceMode == DeviceMode::Active)
+    {
+      screenBeforeIdle = currentScreen;
+    }
+    currentScreen = DemoScreen::Ambient;
+    backlightBrightness = AMBIENT_BACKLIGHT_BRIGHTNESS;
+  }
+  else if (mode == DeviceMode::Active)
+  {
+    currentScreen = screenBeforeIdle;
+    backlightBrightness = ACTIVE_BACKLIGHT_BRIGHTNESS;
+  }
+  else if (mode == DeviceMode::Peek)
+  {
+    currentScreen = DemoScreen::Peek;
+    backlightBrightness = PEEK_BACKLIGHT_BRIGHTNESS;
+  }
+
+  currentDeviceMode = mode;
+  lastInteractionAt = millis();
+  analogWrite(TFT_BL, backlightBrightness);
+  drawCurrentScreen();
+}
+
+bool canEnterAmbientMode()
+{
+  return currentScreen == DemoScreen::Home ||
+         currentScreen == DemoScreen::Clock ||
+         currentScreen == DemoScreen::Running_Timer;
+}
+
+bool timerIsVisibleOrSaved()
+{
+  return currentScreen == DemoScreen::Running_Timer ||
+         ((currentDeviceMode == DeviceMode::Ambient ||
+           currentDeviceMode == DeviceMode::Peek) &&
+          screenBeforeIdle == DemoScreen::Running_Timer);
+}
+
+void updateIdle()
+{
+  const unsigned long now = millis();
+  if (currentDeviceMode == DeviceMode::Active &&
+      canEnterAmbientMode() &&
+      now - lastInteractionAt >= IDLE_TIMEOUT_MS)
+  {
+    setDeviceMode(DeviceMode::Ambient);
+  }
+  else if (currentDeviceMode == DeviceMode::Peek &&
+           now - lastInteractionAt >= PEEK_TIMEOUT_MS)
+  {
+    setDeviceMode(DeviceMode::Ambient);
+  }
+}
 
 void reportTimeUnavailable()
 {
@@ -115,8 +202,8 @@ void reportTimeUnavailable()
 
 void drawTimerDuration()
 {
-  screen.fillRect(120, 120, 240, 72, rgb565(16, 20, 25));
-  char durationText[7];
+  screen.fillRect(120, 120, 240, 72, rgb565(245, 237, 222));
+  char durationText[12];
   snprintf(durationText, sizeof(durationText), "%u min",
            static_cast<unsigned int>(timerDurationMinutes));
   screen.setTextSize(4);
@@ -125,12 +212,13 @@ void drawTimerDuration()
   screen.getTextBounds(durationText, 0, 0, &textX, &textY, &textWidth, &textHeight);
   screen.setCursor((screen.width() - textWidth) / 2 - textX,
                    128 + (MINUS_BUTTON.height - textHeight) / 2 - textY);
+  screen.setTextColor(rgb565(61, 47, 42));
   screen.print(durationText);
 }
 
 void drawTimerValue()
 {
-  char timeText[6];
+  char timeText[12];
   snprintf(timeText, sizeof(timeText), "%02lu:%02lu",
            static_cast<unsigned long>(remainingSeconds / 60),
            static_cast<unsigned long>(remainingSeconds % 60));
@@ -142,8 +230,9 @@ void drawTimerValue()
   const int16_t cursorX = (screen.width() - textWidth) / 2 - textX;
   const int16_t cursorY = 120;
   screen.fillRect(cursorX + textX - 2, cursorY + textY - 2,
-                  textWidth + 4, textHeight + 4, rgb565(16, 20, 25));
+                  textWidth + 4, textHeight + 4, rgb565(245, 237, 222));
   screen.setCursor(cursorX, cursorY);
+  screen.setTextColor(rgb565(61, 47, 42));
   screen.print(timeText);
 }
 
@@ -158,7 +247,7 @@ void startTimer()
 
 void updateTimer()
 {
-  if (currentScreen != DemoScreen::Running_Timer || timerPaused)
+  if (!timerIsVisibleOrSaved() || timerPaused)
   {
     return;
   }
@@ -176,24 +265,45 @@ void updateTimer()
   if (elapsedSeconds >= remainingSeconds)
   {
     remainingSeconds = 0;
-    currentScreen = DemoScreen::Timer_Complete;
   }
   else
   {
     remainingSeconds -= elapsedSeconds;
   }
 
-  if (currentScreen == DemoScreen::Timer_Complete)
+  if (remainingSeconds == 0)
   {
-    drawCurrentScreen();
+    if (currentDeviceMode == DeviceMode::Active)
+    {
+      currentScreen = DemoScreen::Timer_Complete;
+    }
+    else
+    {
+      screenBeforeIdle = DemoScreen::Timer_Complete;
+    }
+
+    if (currentDeviceMode == DeviceMode::Active)
+    {
+      drawCurrentScreen();
+    }
+    else
+    {
+      drawModeStatus();
+    }
+    return;
   }
-  else
+
+  if (currentDeviceMode == DeviceMode::Active)
   {
     drawTimerValue();
   }
+  else
+  {
+    drawModeStatus();
+  }
 }
 
-void printCurrentTime()
+void printCurrentTimeAt(int16_t centerY, uint8_t textSize)
 {
   struct tm timeinfo;
   if (!getLocalTime(&timeinfo, 0))
@@ -204,21 +314,29 @@ void printCurrentTime()
 
   char timeString[9]; // HH:MM AM/PM
   strftime(timeString, sizeof(timeString), "%I:%M %p", &timeinfo);
-  if (strcmp(lastDisplayedTime, timeString) == 0)
+  if (strcmp(lastDisplayedTime, timeString) == 0 &&
+      lastDisplayedTimeCenterY == centerY)
   {
     return;
   }
 
-  screen.fillRect(0, 110, screen.width(), 100, rgb565(16, 20, 25));
-  screen.setTextSize(5);
+  screen.fillRect(0, centerY - 55, screen.width(), 110, rgb565(245, 237, 222));
+  screen.setTextSize(textSize);
   int16_t textX, textY;
   uint16_t textWidth, textHeight;
   screen.getTextBounds(timeString, 0, 0, &textX, &textY, &textWidth, &textHeight);
   screen.setCursor(
       (screen.width() - textWidth) / 2 - textX,
-      (screen.height() - textHeight) / 2 - textY);
+      centerY - textHeight / 2 - textY);
+  screen.setTextColor(rgb565(61, 47, 42));
   screen.print(timeString);
   snprintf(lastDisplayedTime, sizeof(lastDisplayedTime), "%s", timeString);
+  lastDisplayedTimeCenterY = centerY;
+}
+
+void printCurrentTime()
+{
+  printCurrentTimeAt(screen.height() / 2, 5);
 }
 
 void printCurrentDate()
@@ -237,20 +355,21 @@ void printCurrentDate()
     return;
   }
 
-  screen.fillRect(0, 0, 150, 48, rgb565(16, 20, 25));
+  screen.fillRect(0, 0, 150, 48, rgb565(245, 237, 222));
   screen.setTextSize(2);
   int16_t textX, textY;
   uint16_t textWidth, textHeight;
   screen.getTextBounds(dateString, 0, 0, &textX, &textY, &textWidth, &textHeight);
   screen.setCursor(16,16);
+  screen.setTextColor(rgb565(61, 47, 42));
   screen.print(dateString);
   snprintf(lastDisplayedDate, sizeof(lastDisplayedDate), "%s", dateString);
 }
 
 void drawButton(const Button &button, const char *label)
 {
-  screen.fillRoundRect(button.x, button.y, button.width, button.height, 10, rgb565(28, 36, 44));
-  screen.setTextColor(rgb565(241, 245, 244));
+  screen.fillRoundRect(button.x, button.y, button.width, button.height, 10, rgb565(168, 76, 54));
+  screen.setTextColor(rgb565(255, 248, 235));
   screen.setTextSize(2);
   int16_t textX, textY;
   uint16_t textWidth, textHeight;
@@ -270,8 +389,50 @@ void drawCenteredText(const char *text, int16_t centerY, uint8_t textSize)
   screen.print(text);
 }
 
+void drawModeStatus()
+{
+  const bool isAmbient = currentDeviceMode == DeviceMode::Ambient;
+  // Adjust the timer/status position and size here for the Ambient and Peek layouts.
+  const int16_t centerY = isAmbient ? 270 : 260;
+  const uint8_t textSize = isAmbient ? 2 : 4;
+  char statusText[24];
+
+  if (screenBeforeIdle == DemoScreen::Running_Timer)
+  {
+    snprintf(statusText, sizeof(statusText), "Timer %02lu:%02lu",
+             static_cast<unsigned long>(remainingSeconds / 60),
+             static_cast<unsigned long>(remainingSeconds % 60));
+  }
+  else if (screenBeforeIdle == DemoScreen::Timer_Complete)
+  {
+    snprintf(statusText, sizeof(statusText), "Timer complete");
+  }
+  else
+  {
+    snprintf(statusText, sizeof(statusText), "No timer running");
+  }
+
+  screen.fillRect(0, centerY - 40, screen.width(), 80, rgb565(245, 237, 222));
+  screen.setTextColor(rgb565(61, 47, 42));
+  drawCenteredText(statusText, centerY, textSize);
+}
+
+void drawModeScreen()
+{
+  const bool isAmbient = currentDeviceMode == DeviceMode::Ambient;
+  // Keep the clock above the status text; tune these values to change the layout.
+  printCurrentTimeAt(isAmbient ? 130 : 115, 4);
+  drawModeStatus();
+}
+
 void updateClockDisplay()
 {
+  if (currentScreen == DemoScreen::Ambient || currentScreen == DemoScreen::Peek)
+  {
+    printCurrentTimeAt(currentScreen == DemoScreen::Ambient ? 130 : 115, 4);
+    return;
+  }
+
   if (currentScreen != DemoScreen::Home && currentScreen != DemoScreen::Clock)
   {
     return;
@@ -368,9 +529,10 @@ void drawCurrentScreen()
 {
   lastDisplayedTime[0] = '\0';
   lastDisplayedDate[0] = '\0';
-  screen.fillScreen(rgb565(16, 20, 25));
+  lastDisplayedTimeCenterY = -1;
+  screen.fillScreen(rgb565(245, 237, 222));
   screen.setTextWrap(false);
-  screen.setTextColor(rgb565(241, 245, 244));
+  screen.setTextColor(rgb565(61, 47, 42));
   screen.setTextSize(3);
 
   if (currentScreen == DemoScreen::Home)
@@ -446,6 +608,16 @@ void drawCurrentScreen()
     drawButton(RETRY_BUTTON, "Retry");
     return;
   }
+  else if (currentScreen == DemoScreen::Ambient)
+  {
+    drawModeScreen();
+    return;
+  }
+  else if (currentScreen == DemoScreen::Peek)
+  {
+    drawModeScreen();
+    return;
+  }
 }
 
 void setup()
@@ -468,10 +640,13 @@ void setup()
   screen.setRotation(3);
   touch.setRotation(3);
   touch.begin();
+  analogWrite(TFT_BL, backlightBrightness);
 
   Serial.println("Display and touch initialized.");
 
   startWiFiConnection();
+
+  lastInteractionAt = millis();
 }
 
 void loop()
@@ -491,8 +666,17 @@ void loop()
     Serial.print(touchX);
     Serial.print(", ");
     Serial.println(touchY);
+    lastInteractionAt = millis();
 
-    if (currentScreen == DemoScreen::Home)
+    if (currentDeviceMode == DeviceMode::Ambient)
+    {
+      setDeviceMode(DeviceMode::Peek);
+    }
+    else if (currentDeviceMode == DeviceMode::Peek)
+    {
+      lastInteractionAt = millis();
+    }
+    else if (currentScreen == DemoScreen::Home)
     {
       if (contains(TIMER_BUTTON, touchX, touchY))
       {
@@ -612,6 +796,8 @@ void loop()
       }
     }
   }
+
+  updateIdle();
 
   wasTouched = isTouched;
   delay(20);
