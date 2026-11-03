@@ -10,7 +10,7 @@ A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM
 | GND | GND |
 | CLK | GPIO18 |
 | SI | GPIO23 |
-| SO | GPIO19 |
+| SO | GPIO13 |
 | SCR_CS | GPIO27 |
 | RST | GPIO26 |
 | DC | GPIO25 |
@@ -19,7 +19,7 @@ A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM
 | SDA | GPIO21 |
 | INT | GPIO33 |
 | SD_CS | Not connected |
-| TP_R | GPIO13 |
+| TP_R | GPIO19 |
 
 ## Build and upload in VS Code
 

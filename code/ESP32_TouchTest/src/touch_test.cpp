@@ -4,13 +4,13 @@
 #include <DFRobot_Touch.h>
 
 static constexpr uint8_t TFT_SCK = 18;
-static constexpr uint8_t TFT_MISO = 19;
+static constexpr uint8_t TFT_MISO = 13;
 static constexpr uint8_t TFT_MOSI = 23;
 static constexpr uint8_t TFT_CS = 27;
 static constexpr uint8_t TFT_RST = 26;
 static constexpr uint8_t TFT_DC = 25;
 static constexpr uint8_t TFT_BL = 32;
-static constexpr uint8_t TOUCH_RST = 13;
+static constexpr uint8_t TOUCH_RST = 19;
 static constexpr uint8_t TOUCH_INT = 33;
 
 DFRobot_ST7365P_320x480_HW_SPI screen(TFT_DC, TFT_CS, TFT_RST, TFT_BL);
@@ -99,9 +99,9 @@ void setup()
   delay(250);
   Serial.println();
   Serial.println("DFR1092 display test starting");
-  Serial.println("SPI pins: SCK=18, MISO=19, MOSI=23, CS=27");
+  Serial.println("SPI pins: SCK=18, MISO=13, MOSI=23, CS=27");
   Serial.println("Control pins: RST=26, DC=25, BL=32");
-  Serial.println("Touch pins: SDA=21, SCL=22, RST=13, INT=33");
+  Serial.println("Touch pins: SDA=21, SCL=22, RST=19, INT=33");
 
   SPI.begin(TFT_SCK, TFT_MISO, TFT_MOSI, TFT_CS);
   Wire.begin(21, 22);
