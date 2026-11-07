@@ -6,6 +6,7 @@
 #include <WiFi.h>
 #include <time.h>
 #include <string.h>
+#include <math.h>
 #include "../wifi_credentials.h"
 
 static constexpr uint8_t TFT_CS = 27;
@@ -17,9 +18,21 @@ static constexpr uint8_t PEEK_BACKLIGHT_BRIGHTNESS = 64;
 static constexpr uint8_t AMBIENT_BACKLIGHT_BRIGHTNESS = 8;
 static constexpr uint8_t TOUCH_RST = 19;
 static constexpr uint8_t TOUCH_INT = 33;
+static constexpr uint8_t BUZZER_PIN = 4;
 static constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 30000;
 
-DFRobot_ST7365P_320x480_HW_SPI screen(TFT_DC, TFT_CS, TFT_RST, TFT_BL);
+class DeskClockDisplay : public DFRobot_ST7365P_320x480_HW_SPI
+{
+public:
+  using DFRobot_ST7365P_320x480_HW_SPI::DFRobot_ST7365P_320x480_HW_SPI;
+
+  void writeRGB666(uint8_t *pixels, uint32_t byteCount)
+  {
+    sendColor(pixels, byteCount);
+  }
+};
+
+DeskClockDisplay screen(TFT_DC, TFT_CS, TFT_RST, TFT_BL);
 DFRobot_Touch_GT911_IPS touch(0x5D, TOUCH_RST, TOUCH_INT);
 
 const char *ntpServer = "pool.ntp.org";
@@ -32,6 +45,10 @@ uint16_t timerDurationMinutes = 25;
 uint32_t remainingSeconds = 0;
 unsigned long lastTickAt = 0;
 bool timerPaused = false;
+bool buzzerReady = false;
+bool timerAlarmRinging = false;
+uint8_t timerAlarmToneStep = 0;
+unsigned long timerAlarmToneStartedAt = 0;
 
 uint8_t backlightBrightness = ACTIVE_BACKLIGHT_BRIGHTNESS;
 
@@ -89,8 +106,10 @@ static constexpr Button PAUSE_BUTTON = {128, 200, 100, 48};
 static constexpr Button CANCEL_BUTTON = {256, 200, 100, 48};
 
 // Timer_Complete Screen Buttons
-static constexpr Button RESTART_BUTTON = {32, 180, 200, 56};
-static constexpr Button HOME_BUTTON = {248, 180, 200, 56};
+static constexpr Button RESTART_BUTTON = {16, 180, 144, 56};
+static constexpr Button DISMISS_ALARM_BUTTON = {168, 180, 144, 56};
+static constexpr Button HOME_BUTTON = {320, 180, 144, 56};
+static constexpr Button PEEK_DISMISS_ALARM_BUTTON = {168, 360, 144, 56};
 
 //GeneralClock Buttons
 static constexpr Button BACK_BUTTON = {16, 8, 80, 48};
@@ -111,6 +130,70 @@ bool contains(const Button &button, int16_t x, int16_t y)
 {
   return x >= button.x && x < button.x + button.width &&
          y >= button.y && y < button.y + button.height;
+}
+
+bool setBuzzerTone(uint16_t frequency)
+{
+  if (!buzzerReady)
+  {
+    return false;
+  }
+  if (frequency == 0)
+  {
+    ledcWriteTone(BUZZER_PIN, 0);
+    return true;
+  }
+  if (ledcWriteTone(BUZZER_PIN, frequency) == 0)
+  {
+    Serial.println("Failed to set timer buzzer tone");
+    buzzerReady = false;
+    timerAlarmRinging = false;
+    return false;
+  }
+  return true;
+}
+
+void stopTimerAlarm()
+{
+  timerAlarmRinging = false;
+  timerAlarmToneStep = 0;
+  if (buzzerReady)
+  {
+    setBuzzerTone(0);
+  }
+}
+
+void startTimerAlarm()
+{
+  if (!buzzerReady)
+  {
+    return;
+  }
+  timerAlarmRinging = true;
+  timerAlarmToneStep = 0;
+  timerAlarmToneStartedAt = millis();
+  setBuzzerTone(880);
+}
+
+void updateTimerAlarm()
+{
+  static constexpr uint16_t TONE_FREQUENCIES[] = {880, 0, 1175, 0};
+  static constexpr unsigned long TONE_DURATIONS_MS[] = {180, 120, 180, 700};
+  if (!timerAlarmRinging)
+  {
+    return;
+  }
+
+  const unsigned long now = millis();
+  if (now - timerAlarmToneStartedAt < TONE_DURATIONS_MS[timerAlarmToneStep])
+  {
+    return;
+  }
+
+  timerAlarmToneStep = (timerAlarmToneStep + 1) %
+                       (sizeof(TONE_FREQUENCIES) / sizeof(TONE_FREQUENCIES[0]));
+  timerAlarmToneStartedAt = now;
+  setBuzzerTone(TONE_FREQUENCIES[timerAlarmToneStep]);
 }
 
 uint16_t rgb565(uint8_t red, uint8_t green, uint8_t blue)
@@ -238,6 +321,7 @@ void drawTimerValue()
 
 void startTimer()
 {
+  stopTimerAlarm();
   remainingSeconds = timerDurationMinutes * 60;
   lastTickAt = millis();
   timerPaused = false;
@@ -273,6 +357,7 @@ void updateTimer()
 
   if (remainingSeconds == 0)
   {
+    startTimerAlarm();
     if (currentDeviceMode == DeviceMode::Active)
     {
       currentScreen = DemoScreen::Timer_Complete;
@@ -286,7 +371,7 @@ void updateTimer()
     {
       drawCurrentScreen();
     }
-    else
+    else if (currentDeviceMode == DeviceMode::Peek)
     {
       drawModeStatus();
     }
@@ -297,7 +382,7 @@ void updateTimer()
   {
     drawTimerValue();
   }
-  else
+  else if (currentDeviceMode == DeviceMode::Peek)
   {
     drawModeStatus();
   }
@@ -389,12 +474,265 @@ void drawCenteredText(const char *text, int16_t centerY, uint8_t textSize)
   screen.print(text);
 }
 
+static constexpr unsigned long EYE_BLINK_CLOSE_MS = 100;
+static constexpr unsigned long EYE_BLINK_CLOSED_MS = 100;
+static constexpr unsigned long EYE_BLINK_OPEN_MS = 120;
+static constexpr uint8_t EYE_BLINK_CLOSING = 1;
+static constexpr uint8_t EYE_BLINK_CLOSED = 2;
+static constexpr uint8_t EYE_BLINK_OPENING = 3;
+static constexpr long MIN_EYE_BLINK_INTERVAL_MS = 2000;
+static constexpr long MAX_EYE_BLINK_INTERVAL_MS = 6000;
+static constexpr long MIN_EYE_MOTION_INTERVAL_MS = 12000;
+static constexpr long MAX_EYE_MOTION_INTERVAL_MS = 20000;
+static constexpr unsigned long EYE_MOTION_DURATION_MS = 1400;
+static constexpr int16_t MAX_EYE_OFFSET_X = 72;
+static constexpr int16_t MAX_EYE_OFFSET_Y = 48;
+const uint16_t EYE_COLOR = rgb565(193, 207, 180);
+const uint16_t EYE_BACKGROUND_COLOR = rgb565(61, 47, 42);
+static uint8_t eyeScanline[480 * 3];
+bool eyesBlinking = false;
+unsigned long eyeBlinkPhaseStartedAt = 0;
+uint8_t eyeBlinkPhase = 0;
+unsigned long nextEyeBlinkAt = 0;
+bool eyeMotionActive = false;
+unsigned long eyeMotionStartedAt = 0;
+unsigned long nextEyeMotionAt = 0;
+int8_t eyeMotionType = 0;
+int8_t eyeMotionDirection = 1;
+int16_t lastEyeHeight = 0;
+int16_t lastEyeApertureHeight = 0;
+int16_t lastEyeOffsetX = 0;
+int16_t lastEyeOffsetY = 0;
+bool hasEyeFrame = false;
+
+unsigned long getNextEyeBlinkInterval()
+{
+  return static_cast<unsigned long>(
+      random(MIN_EYE_BLINK_INTERVAL_MS, MAX_EYE_BLINK_INTERVAL_MS + 1));
+}
+
+unsigned long getNextEyeMotionInterval()
+{
+  return static_cast<unsigned long>(
+      random(MIN_EYE_MOTION_INTERVAL_MS, MAX_EYE_MOTION_INTERVAL_MS + 1));
+}
+
+int16_t getEyeHalfWidth(int16_t yOffset, int16_t eyeShapeHeight,
+                        int16_t eyeApertureHeight, int16_t eyeWidth)
+{
+  if (eyeApertureHeight <= 0 ||
+      yOffset < -(eyeApertureHeight / 2) ||
+      yOffset > eyeApertureHeight / 2)
+  {
+    return -1;
+  }
+
+  const float verticalRadius = (eyeShapeHeight - 1) / 2.0f;
+  const float normalizedY = yOffset / verticalRadius;
+  if (fabsf(normalizedY) > 1.0f)
+  {
+    return -1;
+  }
+
+  const float horizontalRadius = (eyeWidth - 1) / 2.0f;
+  return static_cast<int16_t>(
+      horizontalRadius * sqrtf(1.0f - normalizedY * normalizedY) + 0.5f);
+}
+
+void setEyePixelColor(uint8_t *pixel, uint16_t color)
+{
+  const uint8_t red = (color >> 11) & 0x1F;
+  const uint8_t green = (color >> 5) & 0x3F;
+  const uint8_t blue = color & 0x1F;
+  pixel[0] = ((red << 1) | (red & 0x01)) << 2;
+  pixel[1] = green << 2;
+  pixel[2] = ((blue << 1) | (blue & 0x01)) << 2;
+}
+
+void drawModeEyes(int16_t eyeShapeHeight, int16_t eyeApertureHeight,
+                  int16_t eyeOffsetX, int16_t eyeOffsetY)
+{
+  const int16_t eyeWidth = screen.width() / 5;
+  const int16_t eyeGap = screen.width() / 8;
+  const int16_t baseEyeX = (screen.width() - 2 * eyeWidth - eyeGap) / 2;
+  const int16_t baseEyeY = screen.height() / 2;
+  if (eyeShapeHeight < 3)
+  {
+    eyeShapeHeight = 3;
+  }
+  else if (eyeShapeHeight % 2 == 0)
+  {
+    --eyeShapeHeight;
+  }
+  if (hasEyeFrame && lastEyeHeight == eyeShapeHeight &&
+      lastEyeApertureHeight == eyeApertureHeight &&
+      lastEyeOffsetX == eyeOffsetX && lastEyeOffsetY == eyeOffsetY)
+  {
+    return;
+  }
+
+  const int16_t frameX = baseEyeX - MAX_EYE_OFFSET_X;
+  const int16_t frameWidth = 2 * eyeWidth + eyeGap + 2 * MAX_EYE_OFFSET_X;
+  const int16_t frameTop = baseEyeY - (screen.height() * 7 / 16) / 2 -
+                           MAX_EYE_OFFSET_Y;
+  const int16_t frameBottom = baseEyeY + (screen.height() * 7 / 16) / 2 +
+                              MAX_EYE_OFFSET_Y;
+  const int16_t frameHeight = frameBottom - frameTop;
+  const int16_t eyeCenterY = baseEyeY + eyeOffsetY;
+  const int16_t eyeCentersX[2] = {
+      static_cast<int16_t>(baseEyeX + eyeWidth / 2 + eyeOffsetX),
+      static_cast<int16_t>(baseEyeX + eyeWidth + eyeGap + eyeWidth / 2 + eyeOffsetX)};
+
+  screen.setDisplayArea(frameX, frameTop, frameWidth, frameHeight);
+  for (int16_t y = frameTop; y < frameBottom; ++y)
+  {
+    for (int16_t x = 0; x < frameWidth; ++x)
+    {
+      setEyePixelColor(&eyeScanline[x * 3], EYE_BACKGROUND_COLOR);
+    }
+
+    for (const int16_t centerX : eyeCentersX)
+    {
+      const int16_t halfWidth = getEyeHalfWidth(
+          y - eyeCenterY, eyeShapeHeight, eyeApertureHeight, eyeWidth);
+      if (halfWidth < 0)
+      {
+        continue;
+      }
+
+      const int16_t startX = centerX - halfWidth - frameX;
+      const int16_t endX = centerX + halfWidth - frameX;
+      for (int16_t x = startX; x <= endX; ++x)
+      {
+        setEyePixelColor(&eyeScanline[x * 3], EYE_COLOR);
+      }
+    }
+
+    screen.writeRGB666(eyeScanline, static_cast<uint32_t>(frameWidth) * 3);
+  }
+
+  lastEyeHeight = eyeShapeHeight;
+  lastEyeApertureHeight = eyeApertureHeight;
+  lastEyeOffsetX = eyeOffsetX;
+  lastEyeOffsetY = eyeOffsetY;
+  hasEyeFrame = true;
+}
+
+void updateModeEyes()
+{
+  const unsigned long now = millis();
+  if (nextEyeBlinkAt == 0)
+  {
+    nextEyeBlinkAt = now + getNextEyeBlinkInterval();
+    nextEyeMotionAt = now + getNextEyeMotionInterval();
+  }
+
+  if (!eyeMotionActive && !eyesBlinking && now >= nextEyeMotionAt)
+  {
+    eyeMotionActive = true;
+    eyeMotionStartedAt = now;
+    eyeMotionType = random(0, 3);
+    eyeMotionDirection = random(0, 2) == 0 ? -1 : 1;
+  }
+
+  if (eyeMotionActive && now - eyeMotionStartedAt >= EYE_MOTION_DURATION_MS)
+  {
+    eyeMotionActive = false;
+    nextEyeMotionAt = now + getNextEyeMotionInterval();
+  }
+
+  if (!eyesBlinking && !eyeMotionActive && now >= nextEyeBlinkAt)
+  {
+    eyesBlinking = true;
+    eyeBlinkPhase = EYE_BLINK_CLOSING;
+    eyeBlinkPhaseStartedAt = now;
+  }
+
+  const int16_t openEyeHeight = screen.height() * 7 / 16 - 1;
+  int16_t eyeShapeHeight = openEyeHeight;
+  int16_t eyeApertureHeight = openEyeHeight;
+  int16_t eyeOffsetX = 0;
+  int16_t eyeOffsetY = 0;
+
+  if (eyeMotionActive)
+  {
+    const float progress = static_cast<float>(now - eyeMotionStartedAt) /
+                           EYE_MOTION_DURATION_MS;
+    const float amount = sinf(progress * 3.14159265f);
+    if (eyeMotionType == 0)
+    {
+      eyeOffsetX = static_cast<int16_t>(
+          MAX_EYE_OFFSET_X * amount * eyeMotionDirection);
+    }
+    else if (eyeMotionType == 1)
+    {
+      eyeOffsetY = static_cast<int16_t>(
+          MAX_EYE_OFFSET_Y * amount * eyeMotionDirection);
+    }
+    else
+    {
+      eyeShapeHeight -= static_cast<int16_t>(openEyeHeight * 0.6f * amount);
+    }
+  }
+
+  if (eyesBlinking)
+  {
+    const unsigned long phaseElapsed = now - eyeBlinkPhaseStartedAt;
+    if (eyeBlinkPhase == EYE_BLINK_CLOSING)
+    {
+      if (phaseElapsed >= EYE_BLINK_CLOSE_MS)
+      {
+        eyeBlinkPhase = EYE_BLINK_CLOSED;
+        eyeBlinkPhaseStartedAt = now;
+        eyeApertureHeight = 0;
+      }
+      else
+      {
+        const float progress = static_cast<float>(phaseElapsed) / EYE_BLINK_CLOSE_MS;
+        eyeApertureHeight = openEyeHeight - static_cast<int16_t>(
+            openEyeHeight * progress + 0.5f);
+      }
+    }
+    else if (eyeBlinkPhase == EYE_BLINK_CLOSED)
+    {
+      eyeApertureHeight = 0;
+      if (phaseElapsed >= EYE_BLINK_CLOSED_MS)
+      {
+        eyeBlinkPhase = EYE_BLINK_OPENING;
+        eyeBlinkPhaseStartedAt = now;
+      }
+    }
+    else
+    {
+      if (phaseElapsed >= EYE_BLINK_OPEN_MS)
+      {
+        eyesBlinking = false;
+        eyeBlinkPhase = 0;
+        nextEyeBlinkAt = now + getNextEyeBlinkInterval();
+      }
+      else
+      {
+        const float progress = static_cast<float>(phaseElapsed) / EYE_BLINK_OPEN_MS;
+        eyeApertureHeight = static_cast<int16_t>(
+            openEyeHeight * progress + 0.5f);
+      }
+    }
+  }
+
+  if (eyesBlinking)
+  {
+    eyeShapeHeight = openEyeHeight;
+    eyeOffsetX = 0;
+    eyeOffsetY = 0;
+  }
+
+  drawModeEyes(eyeShapeHeight, eyeApertureHeight, eyeOffsetX, eyeOffsetY);
+}
+
 void drawModeStatus()
 {
-  const bool isAmbient = currentDeviceMode == DeviceMode::Ambient;
-  // Adjust the timer/status position and size here for the Ambient and Peek layouts.
-  const int16_t centerY = isAmbient ? 270 : 260;
-  const uint8_t textSize = isAmbient ? 2 : 4;
+  const int16_t centerY = 260;
+  const uint8_t textSize = 4;
   char statusText[24];
 
   if (screenBeforeIdle == DemoScreen::Running_Timer)
@@ -415,21 +753,48 @@ void drawModeStatus()
   screen.fillRect(0, centerY - 40, screen.width(), 80, rgb565(245, 237, 222));
   screen.setTextColor(rgb565(61, 47, 42));
   drawCenteredText(statusText, centerY, textSize);
+  if (currentDeviceMode == DeviceMode::Peek &&
+      screenBeforeIdle == DemoScreen::Timer_Complete)
+  {
+    drawButton(PEEK_DISMISS_ALARM_BUTTON, "Stop Alarm");
+  }
 }
 
 void drawModeScreen()
 {
-  const bool isAmbient = currentDeviceMode == DeviceMode::Ambient;
-  // Keep the clock above the status text; tune these values to change the layout.
-  printCurrentTimeAt(isAmbient ? 130 : 115, 4);
+  if (currentDeviceMode == DeviceMode::Ambient)
+  {
+    screen.fillScreen(EYE_BACKGROUND_COLOR);
+    eyesBlinking = false;
+    eyeBlinkPhase = 0;
+    eyeMotionActive = false;
+    nextEyeBlinkAt = millis() + getNextEyeBlinkInterval();
+    nextEyeMotionAt = millis() + getNextEyeMotionInterval();
+    lastEyeHeight = 0;
+    lastEyeApertureHeight = 0;
+    lastEyeOffsetX = 0;
+    lastEyeOffsetY = 0;
+    hasEyeFrame = false;
+    const int16_t eyeHeight = screen.height() * 7 / 16 - 1;
+    drawModeEyes(eyeHeight, eyeHeight, 0, 0);
+    return;
+  }
+
+  printCurrentTimeAt(115, 4);
   drawModeStatus();
 }
 
 void updateClockDisplay()
 {
-  if (currentScreen == DemoScreen::Ambient || currentScreen == DemoScreen::Peek)
+  if (currentScreen == DemoScreen::Ambient)
   {
-    printCurrentTimeAt(currentScreen == DemoScreen::Ambient ? 130 : 115, 4);
+    updateModeEyes();
+    return;
+  }
+
+  if (currentScreen == DemoScreen::Peek)
+  {
+    printCurrentTimeAt(115, 4);
     return;
   }
 
@@ -569,6 +934,7 @@ void drawCurrentScreen()
     drawCenteredText("Timer Complete", 86, 3);
     drawCenteredText("Take a break!", 126, 3);
     drawButton(RESTART_BUTTON, "Restart");
+    drawButton(DISMISS_ALARM_BUTTON, "Stop Alarm");
     drawButton(HOME_BUTTON, "Go Home");
     return;
   }
@@ -628,6 +994,7 @@ void setup()
   Serial.println("SPI pins: SCK=18, MISO=13, MOSI=23, CS=27");
   Serial.println("Control pins: RST=26, DC=25, BL=32");
   Serial.println("Touch pins: SDA=21, SCL=22, RST=19, INT=33");
+  Serial.println("Timer buzzer pin: GPIO 4");
 
   SPI.begin(18, 13, 23, 27);
   Wire.begin(21, 22);
@@ -640,6 +1007,15 @@ void setup()
   screen.setRotation(3);
   touch.setRotation(3);
   touch.begin();
+  buzzerReady = ledcAttach(BUZZER_PIN, 880, 8);
+  if (!buzzerReady)
+  {
+    Serial.println("Failed to initialize timer buzzer on GPIO 4");
+  }
+  else
+  {
+    ledcWriteTone(BUZZER_PIN, 0);
+  }
   analogWrite(TFT_BL, backlightBrightness);
 
   Serial.println("Display and touch initialized.");
@@ -653,6 +1029,7 @@ void loop()
 {
   updateWiFiConnection();
   updateTimer();
+  updateTimerAlarm();
   updateClockDisplay();
 
   static bool wasTouched = false;
@@ -674,7 +1051,16 @@ void loop()
     }
     else if (currentDeviceMode == DeviceMode::Peek)
     {
-      lastInteractionAt = millis();
+      if (screenBeforeIdle == DemoScreen::Timer_Complete &&
+          contains(PEEK_DISMISS_ALARM_BUTTON, touchX, touchY))
+      {
+        stopTimerAlarm();
+        setDeviceMode(DeviceMode::Active);
+      }
+      else
+      {
+        lastInteractionAt = millis();
+      }
     }
     else if (currentScreen == DemoScreen::Home)
     {
@@ -760,8 +1146,14 @@ void loop()
         startTimer();
         Serial.println("Restart button pressed; timer restarted");
       }
+      else if (contains(DISMISS_ALARM_BUTTON, touchX, touchY))
+      {
+        stopTimerAlarm();
+        Serial.println("Timer alarm dismissed");
+      }
       else if (contains(HOME_BUTTON, touchX, touchY))
       {
+        stopTimerAlarm();
         currentScreen = DemoScreen::Home;
         drawCurrentScreen();
         Serial.println("Not Yet. Go Home button pressed; returning to home screen");

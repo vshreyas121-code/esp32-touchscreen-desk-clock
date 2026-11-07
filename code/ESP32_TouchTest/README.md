@@ -4,13 +4,13 @@ A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM
 
 ## Wiring
 
-| Display pin | ESP32 connection |
+| Module pin / signal | ESP32 connection |
 | --- | --- |
 | VCC | 3V3 |
 | GND | GND |
 | CLK | GPIO18 |
 | SI | GPIO23 |
-| SO | GPIO13 |
+| SO (SPI MISO) | GPIO13 |
 | SCR_CS | GPIO27 |
 | RST | GPIO26 |
 | DC | GPIO25 |
@@ -19,7 +19,14 @@ A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM
 | SDA | GPIO21 |
 | INT | GPIO33 |
 | SD_CS | Not connected |
-| TP_R | GPIO19 |
+| TP_R (touch reset) | GPIO19 |
+| Passive buzzer signal (clock firmware) | GPIO4 |
+| Passive buzzer ground (clock firmware) | GND |
+
+The buzzer connections apply to the desk clock firmware, not this minimal
+display test. Check the buzzer's voltage and current requirements; use a
+transistor or suitable driver if it draws more current than an ESP32 GPIO can
+safely provide.
 
 ## Build and upload in VS Code
 
