@@ -17,6 +17,8 @@ A minimal PlatformIO Arduino project for the standard ESP32 DevKit / ESP32-WROOM
 | BL | GPIO32 |
 | SCL | GPIO22 |
 | SDA | GPIO21 |
+| SEN0670 C/R (UART RXD) | ESP32 TX2 (GPIO17) |
+| SEN0670 D/T (UART TXD) | ESP32 RX2 (GPIO16) |
 | INT | GPIO33 |
 | SD_CS | Not connected |
 | TP_R (touch reset) | GPIO19 |
@@ -27,6 +29,13 @@ The buzzer connections apply to the desk clock firmware, not this minimal
 display test. Check the buzzer's voltage and current requirements; use a
 transistor or suitable driver if it draws more current than an ESP32 GPIO can
 safely provide.
+
+The SEN0670 is optional and is used only by the desk clock firmware. Set its
+mode switch to UART, then power-cycle it. UART keeps the touchscreen's I2C bus
+(GPIO21/GPIO22) dedicated to the GT911 touch controller. TX and RX are crossed:
+ESP32 TX2 connects to sensor C/R (RXD), and sensor D/T (TXD) connects to ESP32
+RX2. Connect sensor ground to ESP32 ground. The sensor's WAKEUP pin is not
+required by the desk clock firmware.
 
 ## Build and upload in VS Code
 
