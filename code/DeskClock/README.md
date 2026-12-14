@@ -45,6 +45,11 @@ The firmware is split into independently compiled C++ files under `src`:
 - `desk_clock_state.cpp` owns shared hardware and application state.
 - `desk_clock.h` declares shared types, state, and feature interfaces.
 
+## CAD models
+
+The `CAD` folder contains the STL files for the desk clock enclosure and
+components: `Base.stl`, `Body.stl`, `Plate.stl`, and `Plate Cap.stl`.
+
 ## Build and upload
 
 Open this folder in VS Code with the PlatformIO IDE extension, select the
