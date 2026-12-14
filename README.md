@@ -15,6 +15,13 @@ display, and a passive buzzer signals when a timer ends.
 - [`CAD/`](CAD/) — STL models for the enclosure and components:
   [`Base.stl`](CAD/Base.stl), [`Body.stl`](CAD/Body.stl),
   [`Plate.stl`](CAD/Plate.stl), and [`Plate Cap.stl`](CAD/Plate%20Cap.stl).
+- [`PCB/`](PCB/) — optional PCB fabrication package
+  ([`DeskClockPCB.zip`](PCB/DeskClockPCB.zip)).
+
+The PCB is optional and is designed to pair with the enclosure CAD models.
+The clock can be built without using the optional PCB. The ZIP contains the
+board fabrication outputs, including Gerber and drill files, a bill of
+materials, and component placement data.
 
 ## Getting started
 
