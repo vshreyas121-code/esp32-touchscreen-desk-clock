@@ -47,8 +47,9 @@ The firmware is split into independently compiled C++ files under `src`:
 
 ## CAD models
 
-The `CAD` folder contains the STL files for the desk clock enclosure and
-components: `Base.stl`, `Body.stl`, `Plate.stl`, and `Plate Cap.stl`.
+The repository-root `CAD` folder contains the STL files for the desk clock
+enclosure and components: `Base.stl`, `Body.stl`, `Plate.stl`, and
+`Plate Cap.stl`.
 
 ## Build and upload
 
