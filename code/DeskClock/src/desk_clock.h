@@ -55,6 +55,27 @@ public:
   }
 };
 
+class DeskClockTouch : public DFRobot_Touch_GT911_IPS
+{
+public:
+  using DFRobot_Touch_GT911_IPS::DFRobot_Touch_GT911_IPS;
+
+  String pointRemap(uint16_t &x, uint16_t &y, uint16_t width,
+                    uint16_t height) override
+  {
+    if (direction != 1)
+    {
+      return DFRobot_Touch_GT911_IPS::pointRemap(x, y, width, height);
+    }
+
+    const uint16_t rawX = x;
+    const uint16_t rawY = y;
+    x = rawY;
+    y = rawX;
+    return "ok";
+  }
+};
+
 struct Button
 {
   int16_t x;
@@ -114,7 +135,7 @@ static constexpr Button CONTINUE_BUTTON = {128, 200, 224, 48};
 static constexpr Button RETRY_BUTTON = {128, 200, 224, 48};
 
 extern DeskClockDisplay screen;
-extern DFRobot_Touch_GT911_IPS touch;
+extern DeskClockTouch touch;
 extern DFRobot_HumanPose_UART humanPose;
 extern std::atomic<bool> gestureSensorReady;
 extern std::atomic<bool> gesturePollingEnabled;

@@ -3,6 +3,11 @@
 #include <Wire.h>
 #include <freertos/FreeRTOS.h>
 
+namespace
+{
+  static constexpr unsigned long DOUBLE_TAP_WAKE_WINDOW_MS = 800;
+}
+
 void setup()
 {
   Serial.begin(115200);
@@ -23,9 +28,10 @@ void setup()
   pinMode(TOUCH_INT, INPUT_PULLUP);
 
   screen.begin();
-  screen.setRotation(3);
-  touch.setRotation(3);
+  screen.setRotation(1);
+  touch.setRotation(1);
   touch.begin();
+  delay(3000);
   if (!humanPose.begin())
   {
     Serial.println("Failed to initialize SEN0670 gesture sensor");
@@ -88,20 +94,25 @@ void loop()
   updateClockDisplay();
 
   static bool wasTouched = false;
+  static bool firstWakeTapPending = false;
+  static unsigned long firstWakeTapAt = 0;
   int16_t touchX = 0;
   int16_t touchY = 0;
   const bool isTouched = readFirstTouchPoint(touchX, touchY);
 
   if (isTouched && !wasTouched)
   {
+    const unsigned long touchAt = millis();
     Serial.print("Touch detected at: ");
     Serial.print(touchX);
     Serial.print(", ");
     Serial.println(touchY);
-    lastInteractionAt = millis();
+    lastInteractionAt = touchAt;
 
     if (currentDeviceMode == DeviceMode::Ambient)
     {
+      firstWakeTapPending = true;
+      firstWakeTapAt = touchAt;
       setDeviceMode(DeviceMode::Peek);
     }
     else if (currentDeviceMode == DeviceMode::Peek)
@@ -110,11 +121,21 @@ void loop()
           contains(PEEK_DISMISS_ALARM_BUTTON, touchX, touchY))
       {
         stopTimerAlarm();
+        firstWakeTapPending = false;
+        setDeviceMode(DeviceMode::Active);
+      }
+      else if (firstWakeTapPending &&
+               touchAt - firstWakeTapAt <= DOUBLE_TAP_WAKE_WINDOW_MS)
+      {
+        firstWakeTapPending = false;
+        Serial.println("Double tap detected; returning to Active mode");
         setDeviceMode(DeviceMode::Active);
       }
       else
       {
-        lastInteractionAt = millis();
+        firstWakeTapPending = true;
+        firstWakeTapAt = touchAt;
+        lastInteractionAt = touchAt;
       }
     }
     else if (currentScreen == DemoScreen::Home)
@@ -268,6 +289,10 @@ void loop()
     setDeviceMode(DeviceMode::Active);
   }
   updateIdle();
+  if (currentDeviceMode != DeviceMode::Peek)
+  {
+    firstWakeTapPending = false;
+  }
 
   wasTouched = isTouched;
   delay(20);
