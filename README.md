@@ -27,16 +27,14 @@ materials, and component placement data.
 
 ### Finished clock
 
+**Demo video:** [Watch the clock in use on YouTube](https://youtu.be/vy_ddPJJ0HI)
+
 | | |
 |---|---|
-| ![Front view](media/photos/front-view.jpg) | ![Clock in use (frame from the demo video)](media/photos/clock-in-use-video-frame.jpg) |
-| **Front.** Touchscreen on the right, gesture camera on the left. | **In use.** A frame from the demo video. |
+| ![Front view](media/photos/front-view.jpg) | ![Back, with the USB-C power port](media/photos/back-usb-c-power-port.jpg) |
+| **Front.** Touchscreen on the right, gesture camera on the left. | **Back.** USB-C port for the wall adapter. |
 | ![Right side with the power switch](media/photos/right-side-power-switch.jpg) | ![Left side](media/photos/left-side-view.jpg) |
 | **Right side.** Rocker power switch. | **Left side.** Cutout for the ESP32's USB port. |
-
-![Back, with the USB-C power port](media/photos/back-usb-c-power-port.jpg)
-
-**Back.** USB-C port for the wall adapter.
 
 ### Inside
 
