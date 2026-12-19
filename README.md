@@ -57,5 +57,6 @@ The ESP32 needs a 2.4 GHz Wi-Fi network for time synchronization.
 
 ## Documentation
 
+- [Assembly guide (PDF): materials, tools and step-by-step build](docs/Assembly-Guide.pdf)
 - [Firmware features, source layout, and build details](code/DeskClock/README.md)
 - [Display, touchscreen, sensor, and buzzer wiring](code/ESP32_TouchTest/README.md)
