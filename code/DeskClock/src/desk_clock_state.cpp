@@ -1,8 +1,8 @@
 #include "desk_clock.h"
 
 DeskClockDisplay screen(TFT_DC, TFT_CS, TFT_RST, TFT_BL);
-DFRobot_Touch_GT911_IPS touch(0x5D, TOUCH_RST, TOUCH_INT);
-DFRobot_HumanPose_UART humanPose(&Serial1, 9600, GESTURE_SENSOR_UART_RX_PIN,
+DeskClockTouch touch(0x5D, TOUCH_RST, TOUCH_INT);
+DFRobot_HumanPose_UART humanPose(&Serial2, 9600, GESTURE_SENSOR_UART_RX_PIN,
                                  GESTURE_SENSOR_UART_TX_PIN);
 std::atomic<bool> gestureSensorReady(false);
 std::atomic<bool> gesturePollingEnabled(false);

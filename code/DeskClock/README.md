@@ -5,9 +5,9 @@ The separate display/touch test project is in `code/ESP32_TouchTest`.
 
 The firmware uses the DFR1092 display and GT911 touchscreen, connects to Wi-Fi
 for time synchronization, and provides a home screen with a clock, timer, and
-settings page. After the configured idle delay, the clock enters Ambient mode;
-a touch or the optional SEN0670 learned gesture can wake it. A touch in Ambient
-shows Peek mode before returning to Ambient.
+settings page. After the configured idle delay, the clock enters Ambient mode.
+One tap shows Peek mode; a second tap within 800 ms fully wakes the screen.
+The optional SEN0670 learned gesture can also wake it.
 
 ## Features
 
@@ -18,7 +18,8 @@ shows Peek mode before returning to Ambient.
 - **Timer alert:** A repeating two-tone passive-buzzer alert on GPIO 4 when the
   timer ends. Stop it from the completion screen or Peek.
 - **Ambient and Peek:** Ambient displays animated eyes. Peek displays the clock
-  and, when a timer is active, its remaining time and progress ring.
+  and, when a timer is active, its remaining time and progress ring. Double-tap
+  within 800 ms to return directly to full-brightness Active mode.
 - **Settings:** Adjust Ambient brightness (8–128, step 8), idle delay before
   Ambient (15–300 seconds, step 15), and Peek duration (3–15 seconds). Settings
   are saved in ESP32 nonvolatile storage.
@@ -44,6 +45,12 @@ The firmware is split into independently compiled C++ files under `src`:
 - `desk_clock_clock_ui.cpp` contains shared clock and text drawing helpers.
 - `desk_clock_state.cpp` owns shared hardware and application state.
 - `desk_clock.h` declares shared types, state, and feature interfaces.
+
+## CAD models
+
+The repository-root `CAD` folder contains the STL files for the desk clock
+enclosure and components: `Base.stl`, `Body.stl`, `Plate.stl`, and
+`Plate Cap.stl`.
 
 ## Build and upload
 
